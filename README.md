@@ -112,6 +112,14 @@ mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
 cp -R skills/fastcontext-explorer "${CODEX_HOME:-$HOME/.codex}/skills/"
 ```
 
+For Claude, prefer a real directory copy if skill discovery does not follow symlinks:
+
+```bash
+mkdir -p "$HOME/.claude/skills"
+rm -rf "$HOME/.claude/skills/fastcontext-explorer"
+cp -R skills/fastcontext-explorer "$HOME/.claude/skills/fastcontext-explorer"
+```
+
 The skill tells the agent to use this local FastContext service only for repository exploration and evidence gathering.
 
 If your agent does not support skills, add this exact snippet to your global `CLAUDE.md` instead:
