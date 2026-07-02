@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
+HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
+PORT="${FASTCONTEXT_PORT:-8080}"
+
+if [[ -n "${HOME:-}" ]]; then
+  export PATH="${HOME}/.local/bin:${PATH}"
+fi
+
+if [[ -z "${HF_HOME:-}" && -d "/opt/fastcontext/cache" && -w "/opt/fastcontext/cache" ]]; then
+  export HF_HOME="/opt/fastcontext/cache"
+fi
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv is required. Install it from https://docs.astral.sh/uv/ and rerun this script." >&2
+  exit 1
+fi
+
+if ! command -v mlx_lm.server >/dev/null 2>&1; then
+  echo "mlx-lm is not installed; installing it with uv tool install mlx-lm..." >&2
+  uv tool install mlx-lm
+fi
+
+echo "Starting FastContext MLX server"
+echo "  model: ${MODEL}"
+echo "  url:   http://${HOST}:${PORT}/v1"
+if [[ -n "${HF_HOME:-}" ]]; then
+  echo "  cache: ${HF_HOME}"
+fi
+exec mlx_lm.server --model "${MODEL}" --host "${HOST}" --port "${PORT}"

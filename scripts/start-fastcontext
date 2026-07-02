@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LABEL="${FASTCONTEXT_LABEL:-com.venndr.fastcontext}"
+USER_ID="$(id -u)"
+PLIST_PATH="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+
+launchctl print "gui/${USER_ID}/${LABEL}" >/dev/null 2>&1 || launchctl bootstrap "gui/${USER_ID}" "${PLIST_PATH}"
+launchctl kickstart -k "gui/${USER_ID}/${LABEL}"
+launchctl print "gui/${USER_ID}/${LABEL}"

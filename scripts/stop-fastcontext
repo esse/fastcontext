@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LABEL="${FASTCONTEXT_LABEL:-com.venndr.fastcontext}"
+USER_ID="$(id -u)"
+PLIST_PATH="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+
+launchctl kill TERM "gui/${USER_ID}/${LABEL}" >/dev/null 2>&1 || true
+launchctl bootout "gui/${USER_ID}" "${PLIST_PATH}" >/dev/null 2>&1 || true

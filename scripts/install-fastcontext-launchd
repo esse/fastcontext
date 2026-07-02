@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LABEL="${FASTCONTEXT_LABEL:-com.venndr.fastcontext}"
+INSTALL_DIR="${FASTCONTEXT_INSTALL_DIR:-/opt/fastcontext}"
+MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
+HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
+PORT="${FASTCONTEXT_PORT:-8080}"
+COPY_CACHE="${FASTCONTEXT_COPY_CACHE:-1}"
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+USER_NAME="$(id -un)"
+GROUP_NAME="$(id -gn)"
+USER_ID="$(id -u)"
+PLIST_PATH="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+  echo "This installer is for macOS launchd." >&2
+  exit 1
+fi
+
+if [[ "$(uname -m)" != "arm64" ]]; then
+  echo "FastContext-1.0-4B-oQ6 is intended for Apple Silicon Macs." >&2
+  exit 1
+fi
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv is required. Install it from https://docs.astral.sh/uv/ and rerun this script." >&2
+  exit 1
+fi
+
+if [[ -d "${INSTALL_DIR}" && -w "${INSTALL_DIR}" ]]; then
+  mkdir -p "${INSTALL_DIR}/bin" "${INSTALL_DIR}/logs" "${INSTALL_DIR}/cache"
+else
+  sudo mkdir -p "${INSTALL_DIR}/bin" "${INSTALL_DIR}/logs" "${INSTALL_DIR}/cache"
+  sudo chown -R "${USER_NAME}:${GROUP_NAME}" "${INSTALL_DIR}"
+fi
+
+mkdir -p "${HOME}/Library/LaunchAgents"
+
+install -m 0755 "${REPO_DIR}/scripts/fastcontext-server" "${INSTALL_DIR}/bin/fastcontext-server"
+install -m 0755 "${REPO_DIR}/scripts/fastcontext-smoke-test" "${INSTALL_DIR}/bin/fastcontext-smoke-test"
+
+if [[ "${COPY_CACHE}" == "1" && -d "${HOME}/.cache/huggingface" ]]; then
+  rsync -a "${HOME}/.cache/huggingface/" "${INSTALL_DIR}/cache/"
+fi
+
+sed \
+  -e "s#__LABEL__#${LABEL}#g" \
+  -e "s#__INSTALL_DIR__#${INSTALL_DIR}#g" \
+  -e "s#__HOME__#${HOME}#g" \
+  -e "s#__MODEL__#${MODEL}#g" \
+  -e "s#__HOST__#${HOST}#g" \
+  -e "s#__PORT__#${PORT}#g" \
+  "${REPO_DIR}/launchd/com.venndr.fastcontext.plist.template" > "${PLIST_PATH}"
+
+launchctl bootout "gui/${USER_ID}" "${PLIST_PATH}" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/${USER_ID}" "${PLIST_PATH}"
+launchctl enable "gui/${USER_ID}/${LABEL}"
+launchctl kickstart -k "gui/${USER_ID}/${LABEL}"
+
+echo "Installed ${LABEL}"
+echo "  API:  http://${HOST}:${PORT}/v1"
+echo "  logs: ${INSTALL_DIR}/logs"
+echo "  plist: ${PLIST_PATH}"
+echo "Run smoke test: ${INSTALL_DIR}/bin/fastcontext-smoke-test"

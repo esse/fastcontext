@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
+HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
+PORT="${FASTCONTEXT_PORT:-8080}"
+
+curl -sS "http://${HOST}:${PORT}/v1/chat/completions" \
+  -H "Content-Type: application/json" \
+  --data @- <<JSON
+{
+  "model": "${MODEL}",
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are FastContext. Return concise repository exploration leads only."
+    },
+    {
+      "role": "user",
+      "content": "In a repository, what files and searches would you inspect to find where API tokens are validated?"
+    }
+  ],
+  "temperature": 0.7,
+  "top_p": 0.6,
+  "max_tokens": 512
+}
+JSON

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LABEL="${FASTCONTEXT_LABEL:-com.venndr.fastcontext}"
+INSTALL_DIR="${FASTCONTEXT_INSTALL_DIR:-/opt/fastcontext}"
+USER_ID="$(id -u)"
+PLIST_PATH="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+REMOVE_INSTALL_DIR="${FASTCONTEXT_REMOVE_INSTALL_DIR:-0}"
+
+launchctl bootout "gui/${USER_ID}" "${PLIST_PATH}" >/dev/null 2>&1 || true
+rm -f "${PLIST_PATH}"
+
+if [[ "${REMOVE_INSTALL_DIR}" == "1" ]]; then
+  sudo rm -rf "${INSTALL_DIR}"
+else
+  echo "Left ${INSTALL_DIR} in place. Set FASTCONTEXT_REMOVE_INSTALL_DIR=1 to remove it."
+fi
+
+echo "Uninstalled ${LABEL}"
