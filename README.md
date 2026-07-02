@@ -120,6 +120,12 @@ rm -rf "$HOME/.claude/skills/fastcontext-explorer"
 cp -R skills/fastcontext-explorer "$HOME/.claude/skills/fastcontext-explorer"
 ```
 
+Also add this clause to the `## Workflow` section of your global `~/.claude/CLAUDE.md` so Claude routes broad `Explore(...)` work through FastContext first:
+
+```markdown
+- Before using `Explore(...)` or broad manual repository scanning, use the `fastcontext-explorer` skill / local FastContext service first to get candidate files, symbols, and grep queries. Treat FastContext output as hypotheses only; verify every suggested path or symbol with `rg`, `rg --files`, or direct file reads before relying on it.
+```
+
 The skill tells the agent to use this local FastContext service only for repository exploration and evidence gathering.
 
 If your agent does not support skills, add this exact snippet to your global `CLAUDE.md` instead:
