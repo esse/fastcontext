@@ -15,7 +15,7 @@ If installed as a boot service, it should already be running from `/opt/fastcont
 The server exposes an OpenAI-compatible API at:
 
 ```text
-http://127.0.0.1:8080/v1
+http://127.0.0.1:37211/v1
 ```
 
 Use this model when the task needs broad file discovery, ownership mapping, call-site tracing, or "where is this implemented?" exploration. Ask it for concise paths, symbols, grep queries, and line-reference leads. Do not ask it to make final architectural calls or produce patches.
@@ -43,7 +43,7 @@ You are FastContext, a repository-exploration subagent. Use the user's task to i
 Example local API call:
 
 ```bash
-curl -sS http://127.0.0.1:8080/v1/chat/completions \
+curl -sS http://127.0.0.1:37211/v1/chat/completions \
   -H "Content-Type: application/json" \
   --data '{
     "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",

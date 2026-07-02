@@ -1,0 +1,4 @@
+interface:
+  display_name: "FastContext Explorer"
+  short_description: "Use a local FastContext MLX service for repository exploration."
+  default_prompt: "Use FastContext Explorer to find the relevant files, symbols, grep queries, and line references for this task."

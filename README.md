@@ -46,7 +46,7 @@ FASTCONTEXT_COPY_CACHE=0 ./scripts/install-fastcontext-launchd
 The API listens at:
 
 ```text
-http://127.0.0.1:8080/v1
+http://127.0.0.1:37211/v1
 ```
 
 ## Manage
@@ -92,11 +92,66 @@ Defaults:
 ```text
 FASTCONTEXT_MODEL=yugeshkarunamurthy/FastContext-1.0-4B-oQ6
 FASTCONTEXT_HOST=127.0.0.1
-FASTCONTEXT_PORT=8080
+FASTCONTEXT_PORT=37211
 FASTCONTEXT_INSTALL_DIR=/opt/fastcontext
 HF_HOME=/opt/fastcontext/cache
 ```
 
-## Claude Usage
+## Agent Usage
 
-Copy the FastContext section from `CLAUDE.md` into your project-level Claude instructions. It tells Claude to use this local service only for repository exploration and evidence gathering.
+This repo includes a portable Codex/Claude-style skill at:
+
+```text
+skills/fastcontext-explorer
+```
+
+Copy or symlink it into your agent's skills directory so it can be discovered automatically. For Codex:
+
+```bash
+mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
+cp -R skills/fastcontext-explorer "${CODEX_HOME:-$HOME/.codex}/skills/"
+```
+
+The skill tells the agent to use this local FastContext service only for repository exploration and evidence gathering.
+
+If your agent does not support skills, add this exact snippet to your global `CLAUDE.md` instead:
+
+````markdown
+## Local FastContext Explorer
+
+When a task needs broad repository exploration, file discovery, call-site tracing, ownership mapping, or "where is this implemented?" investigation, use the local FastContext service as an exploration helper before final reasoning.
+
+FastContext endpoint:
+
+```text
+http://127.0.0.1:37211/v1
+```
+
+Model:
+
+```text
+yugeshkarunamurthy/FastContext-1.0-4B-oQ6
+```
+
+Use FastContext only for repository discovery and evidence gathering. Ask it for concise file paths, symbols, grep queries, and line-reference leads. Do not ask it to make final architectural decisions, write patches, or replace the primary coding model.
+
+Suggested system prompt:
+
+```text
+You are FastContext, a repository-exploration subagent. Use the user's task to identify the smallest useful set of files, symbols, grep searches, and line references to inspect next. Return concise evidence leads only. Do not solve the task, edit code, or speculate beyond repository evidence.
+```
+
+Recommended request settings:
+
+```json
+{
+  "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",
+  "temperature": 0.7,
+  "top_p": 0.6,
+  "top_k": 20,
+  "min_p": 0,
+  "repetition_penalty": 1.05,
+  "presence_penalty": 1.5
+}
+```
+````

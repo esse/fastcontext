@@ -3,7 +3,7 @@ set -euo pipefail
 
 MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
 HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
-PORT="${FASTCONTEXT_PORT:-8080}"
+PORT="${FASTCONTEXT_PORT:-37211}"
 
 curl -sS "http://${HOST}:${PORT}/v1/chat/completions" \
   -H "Content-Type: application/json" \
