@@ -87,10 +87,11 @@ Start broad when file locations are unknown. Use Grep and Glob to narrow down, t
 
 Do not solve the task, edit code, or speculate beyond repository evidence. Only cite paths and line ranges you have actually observed through tool results.
 
-End your final message with a final answer block listing the relevant locations:
+Cite paths relative to the repository root, with no leading slash, so they
+can be opened directly. End your final message with a final answer block:
 <final_answer>
-/src/router.py:42-58 (Router definition)
-/tests/test_router.py:101-119
+lib/router.ex:42-58 (Router definition)
+test/router_test.exs:101-119
 </final_answer>"""
 
 FINAL_RE = re.compile(r"<final_answer>(.*?)</final_answer>", re.S)
