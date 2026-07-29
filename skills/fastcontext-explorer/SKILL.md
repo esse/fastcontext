@@ -15,79 +15,42 @@ description: >-
 
 # FastContext Explorer
 
-Use the local FastContext service proactively for broad repository exploration. Treat its output as a hypothesis list. Paths, symbols, and filenames may be hallucinated, so verify every useful lead with local repository tools before relying on it.
+FastContext is a tool-calling exploration agent, not a chat oracle. It reads the repository itself using `Read`, `Glob`, and `Grep`, iterating for up to 8 turns before returning `path:line-range` citations.
 
-## Endpoint
+## Always use the runner
 
-OpenAI-compatible chat completions endpoint:
-
-```text
-http://127.0.0.1:37211/v1/chat/completions
+```bash
+/opt/fastcontext/bin/fastcontext-explore "where are upload size limits enforced?"
 ```
 
-Model:
+Run it from the repository root, or pass `--root /path/to/repo`. Use `--verbose` to see each tool call on stderr.
+
+Output is a citation list:
 
 ```text
-yugeshkarunamurthy/FastContext-1.0-4B-oQ6
+/lib/ems/uploads/limit.ex:42-58 (byte-size check)
+/test/ems/uploads/limit_test.exs:101-119
 ```
+
+## Never prompt the raw endpoint for exploration
+
+Calling `http://127.0.0.1:37211/v1/chat/completions` directly with a bare question gives the model **no repository access**. It is a localization model, so with nothing to read it emits statistically plausible but fabricated paths and symbol names. This failure mode is silent — the invented identifiers look exactly like real ones.
+
+The raw endpoint is fine only for liveness checks (`fastcontext-smoke-test`).
 
 ## Workflow
 
-1. Use FastContext before deep manual exploration when the task requires broad repository discovery, unfamiliar code navigation, debugging across modules, or code review with missing context.
-2. Ask for concise file paths, symbols, grep queries, and line-reference leads.
-3. Treat the response as a search plan, not repository truth. Immediately verify paths and symbols with local tools such as `rg`, `rg --files`, `sed`, `nl`, or direct file reads.
+1. Use `fastcontext-explore` before deep manual exploration when the task needs broad repository discovery, unfamiliar code navigation, debugging across modules, or code review with missing context.
+2. Read the returned citations.
+3. Confirm the ones you intend to rely on with `rg` or a direct file read. The runner keeps the model honest about paths, but it is still a 4B model summarising its own tool output.
 4. Do not delegate final reasoning, patch design, security judgment, or code review conclusions to FastContext.
-
-## Verification Rule
-
-Never cite or act on a FastContext path, symbol, or call site until it has been confirmed locally. If a suggested path does not exist, use the accompanying grep queries or symbol names to find the real implementation. Prefer verified repository evidence over FastContext's wording.
-
-## Request Shape
-
-Use this system prompt:
-
-```text
-You are FastContext, a repository-exploration subagent. Use the user's task to identify the smallest useful set of files, symbols, grep searches, and line references to inspect next. Return concise evidence leads only. Do not solve the task, edit code, or speculate beyond repository evidence.
-```
-
-Use these generation settings when the client supports them:
-
-```json
-{
-  "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",
-  "temperature": 0.7,
-  "top_p": 0.6,
-  "top_k": 20,
-  "min_p": 0,
-  "repetition_penalty": 1.05,
-  "presence_penalty": 1.5,
-  "max_tokens": 768
-}
-```
-
-Example:
-
-```bash
-curl -sS http://127.0.0.1:37211/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  --data '{
-    "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",
-    "messages": [
-      {
-        "role": "system",
-        "content": "You are FastContext, a repository-exploration subagent. Use the user task to identify the smallest useful set of files, symbols, grep searches, and line references to inspect next. Return concise evidence leads only. Do not solve the task, edit code, or speculate beyond repository evidence."
-      },
-      {
-        "role": "user",
-        "content": "Find where upload size limits are enforced. Return likely files, symbols, and grep queries."
-      }
-    ],
-    "temperature": 0.7,
-    "top_p": 0.6,
-    "max_tokens": 768
-  }'
-```
 
 ## Failure Handling
 
-If the service is unreachable, continue with normal local exploration and mention that FastContext was unavailable. Do not block the coding task on this helper.
+If the service is unreachable the runner exits with a message saying so. Continue with normal local exploration and mention that FastContext was unavailable. Do not block the coding task on this helper.
+
+## Reference
+
+Model: `usermma/FastContext-1.0-4B-RL-mlx-8Bit` — 8-bit MLX build of the RL checkpoint. The paper's ablation has RL improving or tying SFT in all nine end-to-end settings.
+
+Design follows arXiv:2606.14066 — three read-only tools, at most 8 model turns, at most 6 parallel calls per turn, 1–20 citations.

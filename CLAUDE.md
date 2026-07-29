@@ -2,69 +2,44 @@
 
 ## Local FastContext Explorer
 
-Use `yugeshkarunamurthy/FastContext-1.0-4B-oQ6` as a local exploration helper only. It is an MLX/oQ6 Apple Silicon model intended for repository discovery and evidence gathering, not final reasoning, implementation, or code review decisions.
+Use `usermma/FastContext-1.0-4B-RL-mlx-8Bit` as a local exploration helper only. It is an 8-bit MLX build of the RL checkpoint, intended for repository discovery and evidence gathering, not final reasoning, implementation, or code review decisions.
 
-Start it before exploration-heavy tasks:
+FastContext is a **tool-calling explorer**, not a chat oracle. Per arXiv:2606.14066 it is designed to run inside the repository with `Read`, `Glob`, and `Grep` and iterate for up to 8 turns before emitting a `<final_answer>` block of `path:line-range` citations. Prompting the raw endpoint with a bare question gives it no repository access, and it will fabricate plausible-looking file paths and symbol names.
+
+Always go through the runner, which supplies the tools and drives the turn loop:
+
+```bash
+/opt/fastcontext/bin/fastcontext-explore "where are upload size limits enforced?"
+```
+
+Run it from the repository root, or pass `--root /path/to/repo`. Add `--verbose` to see each tool call on stderr.
+
+Output is a citation list:
+
+```text
+/lib/ems/uploads/limit.ex:42-58 (byte-size check)
+/test/ems/uploads/limit_test.exs:101-119
+```
+
+Start the server before exploration-heavy tasks:
 
 ```bash
 ./scripts/fastcontext-server
 ```
 
-If installed as a boot service, it should already be running from `/opt/fastcontext`.
-
-The server exposes an OpenAI-compatible API at:
+If installed as a boot service, it should already be running from `/opt/fastcontext`. The server exposes an OpenAI-compatible API at:
 
 ```text
 http://127.0.0.1:37211/v1
 ```
 
-Use this model when the task needs broad file discovery, ownership mapping, call-site tracing, or "where is this implemented?" exploration. Ask it for concise paths, symbols, grep queries, and line-reference leads. Do not ask it to make final architectural calls or produce patches.
+### Verification still applies
 
-Recommended request settings:
-
-```json
-{
-  "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",
-  "temperature": 0.7,
-  "top_p": 0.6,
-  "top_k": 20,
-  "min_p": 0,
-  "repetition_penalty": 1.05,
-  "presence_penalty": 1.5
-}
-```
-
-Suggested system prompt:
-
-```text
-You are FastContext, a repository-exploration subagent. Use the user's task to identify the smallest useful set of files, symbols, grep searches, and line references to inspect next. Return concise evidence leads only. Do not solve the task, edit code, or speculate beyond repository evidence.
-```
-
-Example local API call:
-
-```bash
-curl -sS http://127.0.0.1:37211/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  --data '{
-    "model": "yugeshkarunamurthy/FastContext-1.0-4B-oQ6",
-    "messages": [
-      {
-        "role": "system",
-        "content": "You are FastContext, a repository-exploration subagent. Return concise evidence leads only."
-      },
-      {
-        "role": "user",
-        "content": "Find where upload size limits are enforced. Return likely files and grep queries."
-      }
-    ],
-    "temperature": 0.7,
-    "top_p": 0.6,
-    "max_tokens": 768
-  }'
-```
+The runner constrains FastContext to paths it actually opened, which removes most confabulation, but it is still a 4B model summarising its own tool output. Confirm any citation with `rg` or a direct read before acting on it. Do not delegate patch design, security judgment, or code review conclusions to it.
 
 Validation:
 
 ```bash
 /opt/fastcontext/bin/fastcontext-smoke-test
+./scripts/test-fastcontext-explore
 ```
