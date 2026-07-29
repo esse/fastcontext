@@ -3,7 +3,7 @@ set -euo pipefail
 
 LABEL="${FASTCONTEXT_LABEL:-com.venndr.fastcontext}"
 INSTALL_DIR="${FASTCONTEXT_INSTALL_DIR:-/opt/fastcontext}"
-MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
+MODEL="${FASTCONTEXT_MODEL:-usermma/FastContext-1.0-4B-RL-mlx-8Bit}"
 HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
 PORT="${FASTCONTEXT_PORT:-37211}"
 COPY_CACHE="${FASTCONTEXT_COPY_CACHE:-1}"
@@ -21,7 +21,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 if [[ "$(uname -m)" != "arm64" ]]; then
-  echo "FastContext-1.0-4B-oQ6 is intended for Apple Silicon Macs." >&2
+  echo "FastContext MLX builds are intended for Apple Silicon Macs." >&2
   exit 1
 fi
 
@@ -41,6 +41,7 @@ mkdir -p "${HOME}/Library/LaunchAgents"
 
 install -m 0755 "${REPO_DIR}/scripts/fastcontext-server" "${INSTALL_DIR}/bin/fastcontext-server"
 install -m 0755 "${REPO_DIR}/scripts/fastcontext-smoke-test" "${INSTALL_DIR}/bin/fastcontext-smoke-test"
+install -m 0755 "${REPO_DIR}/scripts/fastcontext-explore" "${INSTALL_DIR}/bin/fastcontext-explore"
 
 if [[ "${COPY_CACHE}" == "1" && -d "${HOME}/.cache/huggingface" ]]; then
   rsync -a "${HOME}/.cache/huggingface/" "${INSTALL_DIR}/cache/"
@@ -56,7 +57,12 @@ sed \
   "${REPO_DIR}/launchd/com.venndr.fastcontext.plist.template" > "${PLIST_PATH}"
 
 launchctl bootout "gui/${USER_ID}" "${PLIST_PATH}" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/${USER_ID}" "${PLIST_PATH}"
+
+# bootstrap can return "Input/output error" (5) when it races an immediately
+# preceding bootout, so fall back to the legacy loader before giving up.
+if ! launchctl bootstrap "gui/${USER_ID}" "${PLIST_PATH}" 2>/dev/null; then
+  launchctl load -w "${PLIST_PATH}"
+fi
 launchctl enable "gui/${USER_ID}/${LABEL}"
 launchctl kickstart -k "gui/${USER_ID}/${LABEL}"
 
@@ -65,3 +71,4 @@ echo "  API:  http://${HOST}:${PORT}/v1"
 echo "  logs: ${INSTALL_DIR}/logs"
 echo "  plist: ${PLIST_PATH}"
 echo "Run smoke test: ${INSTALL_DIR}/bin/fastcontext-smoke-test"
+echo "Explore a repo:  cd /your/repo && ${INSTALL_DIR}/bin/fastcontext-explore \"where is X implemented?\""

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODEL="${FASTCONTEXT_MODEL:-yugeshkarunamurthy/FastContext-1.0-4B-oQ6}"
+MODEL="${FASTCONTEXT_MODEL:-usermma/FastContext-1.0-4B-RL-mlx-8Bit}"
 HOST="${FASTCONTEXT_HOST:-127.0.0.1}"
 PORT="${FASTCONTEXT_PORT:-37211}"
 
