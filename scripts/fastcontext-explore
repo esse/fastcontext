@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Run FastContext as the tool-calling explorer it was trained to be.
+
+The model gets Read/Glob/Grep against the repo and up to 8 turns, per
+arXiv:2606.14066. Without this loop it has no repository access and
+fabricates plausible-looking paths and symbols.
+
+Usage: fastcontext-explore "where are upload size limits enforced?" [--root DIR]
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+ENDPOINT = os.environ.get("FASTCONTEXT_URL", "http://127.0.0.1:37211/v1/chat/completions")
+MODEL = os.environ.get("FASTCONTEXT_MODEL", "usermma/FastContext-1.0-4B-RL-mlx-8Bit")
+
+MAX_TURNS = 8
+MAX_PARALLEL = 6
+MAX_TOOL_CHARS = 8000
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "Read",
+            "description": "Reads a file from the local filesystem. You can access any file directly by using this tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Path to the file to read"},
+                    "offset": {"type": "integer", "description": "Line number to start from"},
+                    "limit": {"type": "integer", "description": "Number of lines to read"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Glob",
+            "description": "Fast file pattern matching tool that works with any codebase size. Supports patterns like '**/*.js'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Glob pattern to match"},
+                    "directory": {"type": "string", "description": "Directory to search in"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "Grep",
+            "description": "A powerful search tool built on ripgrep. Supports regex, file filtering and context lines.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regex pattern to search for"},
+                    "path": {"type": "string", "description": "File or directory to search"},
+                    "glob": {"type": "string", "description": "Restrict to files matching this glob"},
+                    "output_mode": {
+                        "type": "string",
+                        "enum": ["content", "files_with_matches", "count"],
+                    },
+                    "-i": {"type": "boolean", "description": "Case-insensitive search"},
+                    "-C": {"type": "integer", "description": "Lines of context around matches"},
+                    "head_limit": {"type": "integer", "description": "Truncate to first N results"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+]
+
+SYSTEM = """You are a codebase exploration specialist focused exclusively on searching and analyzing existing code. Your main goal is to explore the codebase based on a query, which are denoted by the <query> tag.
+
+Start broad when file locations are unknown. Use Grep and Glob to narrow down, then Read specific paths to confirm. Spawn parallel tool calls wherever possible.
+
+Do not solve the task, edit code, or speculate beyond repository evidence. Only cite paths and line ranges you have actually observed through tool results.
+
+End your final message with a final answer block listing the relevant locations:
+<final_answer>
+/src/router.py:42-58 (Router definition)
+/tests/test_router.py:101-119
+</final_answer>"""
+
+FINAL_RE = re.compile(r"<final_answer>(.*?)</final_answer>", re.S)
+
+
+def safe_path(root, path):
+    """Resolve path inside root, rejecting escapes. Trust boundary - do not relax.
+
+    The model passes both absolute paths it saw in earlier tool output and
+    repo-relative paths with a leading slash (the paper's citation style), so
+    try the path as given first, then as relative to the root.
+    """
+    raw = str(path)
+    candidates = []
+    if os.path.isabs(raw):
+        candidates.append(os.path.realpath(raw))
+    candidates.append(os.path.realpath(os.path.join(root, raw.lstrip("/"))))
+    for target in candidates:
+        if target == root or target.startswith(root + os.sep):
+            return target
+    raise ValueError("path outside repository root: %s" % path)
+
+
+def truncate(text):
+    if len(text) <= MAX_TOOL_CHARS:
+        return text
+    return text[:MAX_TOOL_CHARS] + "\n... [truncated]"
+
+
+def tool_read(root, args):
+    target = safe_path(root, args["path"])
+    offset = max(int(args.get("offset", 1)), 1)
+    limit = int(args.get("limit", 400))
+    with open(target, errors="replace") as fh:
+        lines = fh.readlines()[offset - 1 : offset - 1 + limit]
+    return truncate("".join("%d\t%s" % (offset + i, l) for i, l in enumerate(lines)))
+
+
+def tool_glob(root, args):
+    directory = safe_path(root, args.get("directory", "."))
+    out = run(["rg", "--files", "--glob", args["pattern"], directory], root)
+    return truncate(out or "no files matched")
+
+
+def tool_grep(root, args):
+    mode = args.get("output_mode", "files_with_matches")
+    cmd = ["rg", "--line-number"]
+    if mode == "files_with_matches":
+        cmd = ["rg", "--files-with-matches"]
+    elif mode == "count":
+        cmd = ["rg", "--count"]
+    if args.get("-i"):
+        cmd.append("-i")
+    if args.get("-C"):
+        cmd += ["-C", str(int(args["-C"]))]
+    if args.get("glob"):
+        cmd += ["--glob", args["glob"]]
+    cmd += ["-e", args["pattern"], safe_path(root, args.get("path", "."))]
+    out = run(cmd, root)
+    head = args.get("head_limit")
+    if head:
+        out = "\n".join(out.splitlines()[: int(head)])
+    return truncate(out or "no matches")
+
+
+def run(cmd, root):
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=30)
+    return proc.stdout
+
+
+TOOL_IMPLS = {"Read": tool_read, "Glob": tool_glob, "Grep": tool_grep}
+
+
+def parse_calls(message):
+    """Normalise OpenAI-style tool_calls into (id, name, args) triples.
+
+    mlx-lm returns arguments as a JSON string, matching the OpenAI schema.
+    """
+    calls = []
+    for call in (message.get("tool_calls") or [])[:MAX_PARALLEL]:
+        fn = call.get("function") or {}
+        raw = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            args = {}
+        calls.append((call.get("id", ""), fn.get("name"), args))
+    return calls
+
+
+def dispatch(root, name, args):
+    if name not in TOOL_IMPLS:
+        return "error: unknown tool %r" % name
+    try:
+        return TOOL_IMPLS[name](root, args)
+    except Exception as exc:
+        return "error: %s" % exc
+
+
+def complete(messages):
+    body = json.dumps(
+        {
+            "model": MODEL,
+            "messages": messages,
+            "tools": TOOLS,
+            "temperature": 0.7,
+            "top_p": 0.6,
+            "max_tokens": 1024,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        ENDPOINT, data=body, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        return json.load(resp)["choices"][0]["message"]
+
+
+def listing(root):
+    entries = sorted(os.listdir(root))
+    return "\n".join(e + ("/" if os.path.isdir(os.path.join(root, e)) else "") for e in entries)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("query")
+    ap.add_argument("--root", default=os.getcwd())
+    ap.add_argument("--verbose", action="store_true", help="log tool calls to stderr")
+    opts = ap.parse_args()
+
+    root = os.path.realpath(opts.root)
+    messages = [
+        {"role": "system", "content": SYSTEM},
+        {
+            "role": "user",
+            "content": "Repository root: %s\n\nTop-level contents:\n%s\n\n<query>%s</query>"
+            % (root, listing(root), opts.query),
+        },
+    ]
+
+    content = ""
+    for turn in range(MAX_TURNS):
+        try:
+            message = complete(messages)
+        except (urllib.error.URLError, OSError) as exc:
+            sys.exit("FastContext unavailable (%s); fall back to local exploration." % exc)
+
+        content = (message.get("content") or "").strip()
+        final = FINAL_RE.search(content)
+        if final:
+            print(final.group(1).strip())
+            return
+
+        calls = parse_calls(message)
+        if not calls:
+            print(content or "FastContext returned no citations and no tool calls.")
+            return
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": message.get("tool_calls"),
+            }
+        )
+        for call_id, name, args in calls:
+            if opts.verbose:
+                print(
+                    "  turn %d: %s %s" % (turn + 1, name, json.dumps(args)), file=sys.stderr
+                )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": dispatch(root, name, args),
+                }
+            )
+
+    print("no final answer within %d turns; last reply:\n%s" % (MAX_TURNS, content))
+
+
+if __name__ == "__main__":
+    main()

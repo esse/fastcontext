@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Offline checks for fastcontext-explore. No server required.
+
+Covers the two things that break silently: the path jail (a model-supplied
+path escaping the repo root) and tool-call parsing (a parser regression makes
+the loop fall through to unverified prose).
+"""
+
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+spec = importlib.util.spec_from_loader(
+    "fce", importlib.machinery.SourceFileLoader("fce", os.path.join(HERE, "fastcontext-explore"))
+)
+fce = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fce)
+
+root = os.path.realpath(tempfile.mkdtemp())
+os.makedirs(os.path.join(root, "lib"))
+with open(os.path.join(root, "lib", "limit.ex"), "w") as fh:
+    fh.write("defmodule Limit do\n  @max_bytes 5_000_000\nend\n")
+
+# Path jail: traversal out of the root must raise, not read.
+for escape in ["../../../etc/passwd", "lib/../../outside", "../"]:
+    try:
+        fce.safe_path(root, escape)
+    except ValueError:
+        pass
+    else:
+        sys.exit("FAIL: path jail allowed %r" % escape)
+
+assert fce.safe_path(root, "lib/limit.ex") == os.path.join(root, "lib", "limit.ex")
+
+# A leading slash means repo-relative, matching the paper's citation style
+# (/src/router.py:42-58), so it is remapped into the root rather than rejected.
+assert fce.safe_path(root, "/lib/limit.ex") == os.path.join(root, "lib", "limit.ex")
+assert fce.safe_path(root, "/etc/passwd") == os.path.join(root, "etc", "passwd")
+
+# Tool-call parsing. mlx-lm sends arguments as a JSON *string*, so a parser
+# that assumes a dict silently loses every argument and the loop greps for "".
+one = fce.parse_calls(
+    {
+        "tool_calls": [
+            {"id": "a1", "function": {"name": "Grep", "arguments": '{"pattern": "max", "-i": true}'}}
+        ]
+    }
+)
+assert one == [("a1", "Grep", {"pattern": "max", "-i": True})], one
+
+# Dict arguments are accepted too, and malformed JSON degrades to empty args.
+assert fce.parse_calls({"tool_calls": [{"id": "b", "function": {"name": "Read", "arguments": {"path": "x"}}}]}) == [("b", "Read", {"path": "x"})]
+assert fce.parse_calls({"tool_calls": [{"id": "c", "function": {"name": "Read", "arguments": "{not json"}}]}) == [("c", "Read", {})]
+
+# No tool calls at all, and the parallel cap.
+assert fce.parse_calls({"content": "done"}) == []
+many = fce.parse_calls(
+    {"tool_calls": [{"id": str(i), "function": {"name": "Glob", "arguments": "{}"}} for i in range(20)]}
+)
+assert len(many) == fce.MAX_PARALLEL, len(many)
+
+# final_answer extraction wins over tool calls.
+assert fce.FINAL_RE.search("blah <final_answer>\n/lib/limit.ex:1-3\n</final_answer>").group(1).strip() == "/lib/limit.ex:1-3"
+
+# Tools actually run against the fixture.
+assert "@max_bytes" in fce.tool_read(root, {"path": "lib/limit.ex"})
+assert "1\tdefmodule" in fce.tool_read(root, {"path": "lib/limit.ex", "limit": 1})
+assert "limit.ex" in fce.tool_glob(root, {"pattern": "**/*.ex"})
+assert "limit.ex" in fce.tool_grep(root, {"pattern": "max_bytes"})
+assert "no matches" in fce.tool_grep(root, {"pattern": "zzz_absent_zzz"})
+
+# Absolute paths inside the root are what the model actually sends back after
+# its first tool result, so they must resolve rather than be remapped.
+assert fce.safe_path(root, os.path.join(root, "lib")) == os.path.join(root, "lib")
+assert "@max_bytes" in fce.tool_read(root, {"path": os.path.join(root, "lib", "limit.ex")})
+
+# Bad tool args surface as errors, they do not crash the loop.
+assert fce.dispatch(root, "Read", {"path": "nope.ex"}).startswith("error:")
+assert fce.dispatch(root, "Nonsense", {}).startswith("error:")
+assert fce.dispatch(root, "Read", {"path": "../../../etc/passwd"}).startswith("error:")
+
+# Unreachable server exits with a message rather than a traceback.
+proc = subprocess.run(
+    [sys.executable, os.path.join(HERE, "fastcontext-explore"), "probe", "--root", root],
+    capture_output=True,
+    text=True,
+    env={**os.environ, "FASTCONTEXT_URL": "http://127.0.0.1:1/v1/chat/completions"},
+    timeout=60,
+)
+assert proc.returncode != 0, proc
+assert "unavailable" in proc.stderr, proc.stderr
+
+print("all checks passed")
